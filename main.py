@@ -7,9 +7,12 @@ import shutil
 
 # Налаштування логування
 logging.basicConfig(
-    level=logging.ERROR,
+    level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
+
+# Обмеження кількості одночасних задач копіювання
+semaphore = asyncio.Semaphore(10)
 
 
 async def copy_file(file_path: Path, output_folder: Path) -> None:
@@ -17,25 +20,28 @@ async def copy_file(file_path: Path, output_folder: Path) -> None:
     Асинхронно копіює файл у підпапку output_folder
     відповідно до його розширення.
     """
-    try:
-        # Отримуємо розширення файлу
-        if file_path.suffix:
-            extension = file_path.suffix.lower().lstrip(".")
-        else:
-            extension = "no_extension"
+    async with semaphore:
+        try:
+            # Визначаємо розширення файлу
+            if file_path.suffix:
+                extension = file_path.suffix.lower().lstrip(".")
+            else:
+                extension = "no_extension"
 
-        # Створюємо папку для цього розширення
-        target_folder = output_folder / extension
-        target_folder.mkdir(parents=True, exist_ok=True)
+            # Створюємо цільову папку для цього розширення
+            target_folder = output_folder / extension
+            target_folder.mkdir(parents=True, exist_ok=True)
 
-        # Формуємо шлях призначення
-        target_file = target_folder / file_path.name
+            # Формуємо шлях до нового файлу
+            target_file = target_folder / file_path.name
 
-        # Асинхронне копіювання через окремий потік
-        await asyncio.to_thread(shutil.copy2, file_path, target_file)
+            # Асинхронне копіювання через окремий потік
+            await asyncio.to_thread(shutil.copy2, file_path, target_file)
 
-    except Exception as error:
-        logging.error(f"Помилка копіювання файлу {file_path}: {error}")
+            logging.info(f"Файл скопійовано: {file_path} -> {target_file}")
+
+        except Exception as error:
+            logging.error(f"Помилка копіювання файлу {file_path}: {error}")
 
 
 async def read_folder(source_folder: Path, output_folder: Path) -> None:
@@ -46,6 +52,8 @@ async def read_folder(source_folder: Path, output_folder: Path) -> None:
     tasks = []
 
     try:
+        logging.info(f"Обробка папки: {source_folder}")
+
         for item in source_folder.iterdir():
             if item.is_dir():
                 # Рекурсивно обходимо підпапки
@@ -90,6 +98,8 @@ async def main():
     source_folder = Path(args.source)
     output_folder = Path(args.output)
 
+    logging.info("Програму запущено")
+
     # Перевірка source
     if not source_folder.exists():
         logging.error(f"Вихідна папка не існує: {source_folder}")
@@ -101,9 +111,19 @@ async def main():
         print(f"Помилка: source не є папкою: {source_folder}")
         return
 
+    # Перевірка output
+    if output_folder.exists() and not output_folder.is_dir():
+        logging.error(f"Вказаний output існує, але не є папкою: {output_folder}")
+        print(f"Помилка: output існує, але не є папкою: {output_folder}")
+        return
+
     output_folder.mkdir(parents=True, exist_ok=True)
 
+    logging.info(f"Початок сортування файлів з {source_folder} у {output_folder}")
+
     await read_folder(source_folder, output_folder)
+
+    logging.info("Сортування файлів завершено успішно")
     print("Сортування файлів завершено успішно!")
 
 
